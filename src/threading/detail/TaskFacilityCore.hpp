@@ -245,7 +245,8 @@ namespace ESPressio::Threading::Detail {
     /// @tparam TCallableCapacity Callable-storage capacity declaration Type or byte capacity.
     /// @tparam TResultCapacity Result-storage capacity declaration Type or byte capacity.
     /// @tparam TExecutionContextCapacity Total managed execution-context capacity of the topology.
-    template<std::size_t TRecordCapacity, std::size_t TCallableCapacity, std::size_t TResultCapacity, std::size_t TExecutionContextCapacity>
+    /// @tparam TQueueObservation Application-selected compile-time queue observation policy.
+    template<std::size_t TRecordCapacity, std::size_t TCallableCapacity, std::size_t TResultCapacity, std::size_t TExecutionContextCapacity, class TQueueObservation = NoTaskQueueObservation>
     class TaskFacilityCore final {
 
         static_assert(
@@ -272,7 +273,8 @@ namespace ESPressio::Threading::Detail {
                 TCallableCapacity,
                 TResultCapacity,
                 TRecordCapacity,
-                TExecutionContextCapacity
+                TExecutionContextCapacity,
+                TQueueObservation
             >;
 
             /// Smallest record-index Type satisfying the configured facility capacity.
@@ -358,6 +360,10 @@ namespace ESPressio::Threading::Detail {
             }
 
 
+            /// Observation scope held by the submitting context.
+            using QueueAdmission = TaskQueueAdmission<TQueueObservation>;
+
+
             // Admission.
 
             /// Indicates whether structural Task-record capacity is currently available.
@@ -375,6 +381,24 @@ namespace ESPressio::Threading::Detail {
             template<class TCallable>
             AdmissionResult Admit(
                 TCallable&& callable
+            ) noexcept {
+                QueueAdmission observation;
+                auto result = Admit(
+                    std::forward<TCallable>(callable),
+                    observation
+                );
+                if constexpr (TQueueObservation::Enabled) {
+                    if (!result.IsAdmitted()) { observation.Reject(TaskQueueRejection::Capacity); }
+                }
+                return result;
+            }
+
+            /// Admits using the publication attempt already owned by the submitting runtime.
+            /// @tparam TCallable Callable Type being dispatched or adapted.
+            template<class TCallable>
+            AdmissionResult Admit(
+                TCallable&& callable,
+                QueueAdmission& observation
             ) noexcept {
                 /// Decayed callable Type retained in bounded Task payload storage.
                 using StoredCallable = std::decay_t<TCallable>;
@@ -480,6 +504,11 @@ namespace ESPressio::Threading::Detail {
                         topologyIndex
                     )
                 );
+
+                // The runtime holds the facility lock until metadata is published and Workers are scheduled.
+                if constexpr (TQueueObservation::Enabled) {
+                    record.QueueMetadata = observation.Accept();
+                }
 
                 return AdmissionResult::Admitted(
                     recordIndex,
@@ -713,6 +742,10 @@ namespace ESPressio::Threading::Detail {
                             )
                         );
 
+                        if constexpr (TQueueObservation::Enabled) {
+                            TQueueObservation::Abandon(std::as_const(record.QueueMetadata));
+                        }
+
                         record.PayloadOperations->DestroyCallable(
                             record
                         );
@@ -793,6 +826,10 @@ namespace ESPressio::Threading::Detail {
                                 )
                             )
                         );
+
+                        if constexpr (TQueueObservation::Enabled) {
+                            TQueueObservation::Abandon(std::as_const(record.QueueMetadata));
+                        }
 
                         record.PayloadOperations->DestroyCallable(
                             record

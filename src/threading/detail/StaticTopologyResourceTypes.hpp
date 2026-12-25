@@ -217,14 +217,16 @@ namespace ESPressio::Threading::Detail {
     /// @tparam TCallableCapacity Callable-storage capacity declaration Type or byte capacity.
     /// @tparam TResultCapacity Result-storage capacity declaration Type or byte capacity.
     /// @tparam TWorkers Declared Worker set Type.
-    template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers>
+    /// @tparam TQueueObservation Application-selected compile-time queue observation policy.
+    template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers, class TQueueObservation>
     struct IsTaskExecutionResource<
         TaskExecutionFacility<
             TPoolIdentity,
             TRecordCapacity,
             TCallableCapacity,
             TResultCapacity,
-            TWorkers
+            TWorkers,
+            TQueueObservation
         >
     > {
 
@@ -349,14 +351,16 @@ namespace ESPressio::Threading::Detail {
     /// @tparam TContextIndex Dense topology execution-context index assigned to the resource.
     /// @tparam TBindings Application Dedicated Thread binding Types carried through the uniform resource-mapping interface.
     /// @tparam TExecutionContextCapacity Total managed execution-context capacity of the topology.
-    template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers, class... TBindings, class TManagedContextRouter, class TExecutionContextProvider, class TMutexProvider, std::size_t TContextIndex, std::size_t TExecutionContextCapacity>
+    /// @tparam TQueueObservation Application-selected compile-time queue observation policy.
+    template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers, class TQueueObservation, class... TBindings, class TManagedContextRouter, class TExecutionContextProvider, class TMutexProvider, std::size_t TContextIndex, std::size_t TExecutionContextCapacity>
     struct OwnedResourceType<
         TaskExecutionFacility<
             TPoolIdentity,
             TRecordCapacity,
             TCallableCapacity,
             TResultCapacity,
-            TWorkers
+            TWorkers,
+            TQueueObservation
         >,
         std::tuple<TBindings...>,
         TManagedContextRouter,
@@ -373,7 +377,8 @@ namespace ESPressio::Threading::Detail {
                 TRecordCapacity,
                 TCallableCapacity,
                 TResultCapacity,
-                TWorkers
+                TWorkers,
+                TQueueObservation
             >,
             TManagedContextRouter,
             TExecutionContextProvider,

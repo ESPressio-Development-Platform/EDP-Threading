@@ -57,7 +57,8 @@ namespace ESPressio::Threading::Detail {
                 TExecutionContextCapacity,
                 TMutexProvider,
                 TExecutionContextProvider,
-                TManagedContextRouter
+                TManagedContextRouter,
+                typename Declaration::QueueObservation
             >;
 
             /// Topology-owned concrete Dedicated Worker runtime.

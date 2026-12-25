@@ -21,7 +21,8 @@ namespace ESPressio::Threading::Detail {
     /// @tparam TStackCapacity Semantic stack-capacity value requested by the topology.
     /// @tparam TExecutionContextIndex Dense topology execution-context index assigned to the resource.
     /// @tparam TExecutionContextCapacity Total managed execution-context capacity of the topology.
-    template<class TTaskIdentity, std::size_t TRecordCapacity, std::size_t TCallableCapacity, std::size_t TResultCapacity, std::size_t TStackCapacity, std::size_t TExecutionContextIndex, std::size_t TExecutionContextCapacity, class TMutexProvider, class TExecutionContextProvider, class TManagedContextRouter>
+    /// @tparam TQueueObservation Application-selected compile-time queue observation policy.
+    template<class TTaskIdentity, std::size_t TRecordCapacity, std::size_t TCallableCapacity, std::size_t TResultCapacity, std::size_t TStackCapacity, std::size_t TExecutionContextIndex, std::size_t TExecutionContextCapacity, class TMutexProvider, class TExecutionContextProvider, class TManagedContextRouter, class TQueueObservation = NoTaskQueueObservation>
     class DedicatedWorkerLeaseRuntime final {
 
         private:
@@ -35,7 +36,8 @@ namespace ESPressio::Threading::Detail {
                 TExecutionContextIndex,
                 TExecutionContextCapacity,
                 TMutexProvider,
-                TManagedContextRouter
+                TManagedContextRouter,
+                TQueueObservation
             >;
 
             /// Persistent Worker execution-context Type owned by this resource.

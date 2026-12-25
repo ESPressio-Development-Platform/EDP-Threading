@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include "../ThreadingTypes.hpp"
+#include "../TaskQueueObservation.hpp"
 #include "TopologyIndex.hpp"
 
 namespace ESPressio::Threading::Detail {
@@ -164,8 +165,12 @@ namespace ESPressio::Threading::Detail {
     /// @tparam TResultCapacity Result-storage capacity declaration Type.
     /// @tparam TRecordCapacity Task-record capacity declaration Type.
     /// @tparam TExecutionContextCapacity Total managed execution-context capacity of the topology.
-    template<std::size_t TCallableCapacity, std::size_t TResultCapacity, std::size_t TRecordCapacity, std::size_t TExecutionContextCapacity>
+    /// @tparam TQueueObservation Application-selected compile-time queue observation policy.
+    template<std::size_t TCallableCapacity, std::size_t TResultCapacity, std::size_t TRecordCapacity, std::size_t TExecutionContextCapacity, class TQueueObservation = NoTaskQueueObservation>
     struct TaskRecord final {
+
+        /// Selected observation policy for this record.
+        using QueueObservation = TQueueObservation;
 
         static_assert(
             TCallableCapacity > 0U,
@@ -250,6 +255,10 @@ namespace ESPressio::Threading::Detail {
 
         /// One pointer to immutable Type-specific payload operations shared by all records of that callable/result pairing.
         const TaskPayloadOperations<TaskRecord>* PayloadOperations = nullptr;
+
+
+        /// Immutable accepted-item observation; empty when observation is disabled.
+        [[no_unique_address]] typename std::conditional_t<TQueueObservation::Enabled, TQueueObservation, NoTaskQueueObservation>::Metadata QueueMetadata{};
 
 
         // Scratch interpretation.

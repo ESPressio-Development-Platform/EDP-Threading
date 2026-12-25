@@ -30,7 +30,11 @@ namespace ESPressio::Threading::Detail {
             auto* callable = reinterpret_cast<TCallable*>(record.Payload);
 
             if constexpr (std::is_invocable_r_v<TaskCompletion<TResult>, TCallable&, TaskContext&>) {
+                TaskQueueDispatch<typename TRecord::QueueObservation> observation(record.QueueMetadata);
                 auto completion = (*callable)(context);
+                observation.End(
+                    completion.IsCancelled() ? TaskQueueInvocationEnd::Cancelled : TaskQueueInvocationEnd::Completed
+                );
                 ESPressio::Memory::ObjectLifetime::Destroy(*callable);
                 if (completion.IsCancelled()) {
                     return TaskInvocationOutcome::Cancelled;
@@ -42,7 +46,9 @@ namespace ESPressio::Threading::Detail {
                 static_cast<void>(context);
                 static_assert(std::is_invocable_r_v<TResult, TCallable&>,
                     "Task callable must return TResult or TaskCompletion<TResult>");
+                TaskQueueDispatch<typename TRecord::QueueObservation> observation(record.QueueMetadata);
                 TResult result = (*callable)();
+                observation.End(TaskQueueInvocationEnd::Completed);
                 ESPressio::Memory::ObjectLifetime::Destroy(*callable);
                 static_cast<void>(ESPressio::Memory::ObjectLifetime::MoveConstruct<TResult>(record.Payload, result));
                 return TaskInvocationOutcome::Completed;
@@ -82,14 +88,20 @@ namespace ESPressio::Threading::Detail {
         static TaskInvocationOutcome Invoke(TRecord& record, TaskContext& context) {
             auto* callable = reinterpret_cast<TCallable*>(record.Payload);
             if constexpr (std::is_invocable_r_v<TaskCompletion<void>, TCallable&, TaskContext&>) {
+                TaskQueueDispatch<typename TRecord::QueueObservation> observation(record.QueueMetadata);
                 const auto completion = (*callable)(context);
+                observation.End(
+                    completion.IsCancelled() ? TaskQueueInvocationEnd::Cancelled : TaskQueueInvocationEnd::Completed
+                );
                 ESPressio::Memory::ObjectLifetime::Destroy(*callable);
                 return completion.IsCancelled() ? TaskInvocationOutcome::Cancelled : TaskInvocationOutcome::Completed;
             } else {
                 static_cast<void>(context);
                 static_assert(std::is_invocable_r_v<void, TCallable&>,
                     "Void Task callable must return void or TaskCompletion<void>");
+                TaskQueueDispatch<typename TRecord::QueueObservation> observation(record.QueueMetadata);
                 (*callable)();
+                observation.End(TaskQueueInvocationEnd::Completed);
                 ESPressio::Memory::ObjectLifetime::Destroy(*callable);
                 return TaskInvocationOutcome::Completed;
             }

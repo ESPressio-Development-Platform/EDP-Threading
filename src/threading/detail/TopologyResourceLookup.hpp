@@ -30,14 +30,16 @@ namespace ESPressio::Threading::Detail {
     /// @tparam TCallableCapacity Callable-storage capacity declaration Type.
     /// @tparam TResultCapacity Result-storage capacity declaration Type.
     /// @tparam TWorkers Declared Worker set Type.
-    template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers>
+    /// @tparam TQueueObservation Application-selected compile-time queue observation policy.
+    template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers, class TQueueObservation>
     struct IsTaskFacilityIdentity<
         TaskExecutionFacility<
             TPoolIdentity,
             TRecordCapacity,
             TCallableCapacity,
             TResultCapacity,
-            TWorkers
+            TWorkers,
+            TQueueObservation
         >,
         TPoolIdentity
     > {

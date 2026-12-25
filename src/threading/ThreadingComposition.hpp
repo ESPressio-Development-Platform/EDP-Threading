@@ -9,6 +9,7 @@
 #include <ESPressio_System.hpp>
 
 #include "ThreadingTypes.hpp"
+#include "TaskQueueObservation.hpp"
 
 namespace ESPressio::Threading {
 
@@ -27,6 +28,12 @@ namespace ESPressio::Threading {
 
 
     struct WorkerConcurrency final : Framework::Property<TaskExecution, std::size_t> {};
+
+
+    /// Selects the observation policy for a Dedicated Worker lease.
+    /// @tparam TPolicy Application-defined queue observation policy.
+    template<class TPolicy>
+    struct ObserveTaskQueue final {};
 
 
     /// Defines the compile-time contract for `TaskPool`.
@@ -447,6 +454,37 @@ namespace ESPressio::Threading {
         };
 
 
+        /// Classifies the optional queue observation property.
+        template<class TProperty>
+        struct IsQueueObservationProperty : std::false_type {};
+
+        /// Identifies the explicit observation policy declaration.
+        template<class TPolicy>
+        struct IsQueueObservationProperty<ObserveTaskQueue<TPolicy>> : std::true_type {};
+
+        /// Resolves the selected policy from a Dedicated Worker property pack.
+        template<class... TProperties>
+        struct ResolveQueueObservation {
+
+            /// Default policy when no observation property is selected.
+            using Type = NoTaskQueueObservation;
+
+        };
+
+        /// Skips an unrelated property.
+        template<class TProperty, class... TRemaining>
+        struct ResolveQueueObservation<TProperty, TRemaining...> : ResolveQueueObservation<TRemaining...> {};
+
+        /// Resolves the explicitly selected policy.
+        template<class TPolicy, class... TRemaining>
+        struct ResolveQueueObservation<ObserveTaskQueue<TPolicy>, TRemaining...> {
+
+            /// Application-selected queue policy.
+            using Type = TPolicy;
+
+        };
+
+
         /// @tparam TProperties Compile-time resource/property Types supplied to this declaration or trait specialization.
         template<class... TProperties>
         struct ValidDedicatedWorkerStorage {
@@ -593,7 +631,8 @@ namespace ESPressio::Threading {
     /// @tparam TCallableCapacity Callable-storage capacity declaration Type.
     /// @tparam TResultCapacity Result-storage capacity declaration Type.
     /// @tparam TWorkers Declared Worker set Type.
-    template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers>
+    /// @tparam TQueueObservation Application-selected compile-time queue observation policy.
+    template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers, class TQueueObservation = NoTaskQueueObservation>
     struct TaskExecutionFacility final {
 
         static_assert(
@@ -618,6 +657,8 @@ namespace ESPressio::Threading {
         using ResultStorageCapacity = TResultCapacity;
         /// Declared Worker-set Type.
         using WorkerSet = TWorkers;
+        /// Application-selected queue observation policy.
+        using QueueObservation = TQueueObservation;
 
     };
 
@@ -634,7 +675,8 @@ namespace ESPressio::Threading {
                     Detail::IsExecutionResourceProperty<TWorkerProperties>::Value ||
                     Detail::IsTaskRecordCapacityProperty<TWorkerProperties>::Value ||
                     Detail::IsCallableCapacityProperty<TWorkerProperties>::Value ||
-                    Detail::IsResultCapacityProperty<TWorkerProperties>::Value
+                    Detail::IsResultCapacityProperty<TWorkerProperties>::Value ||
+                    Detail::IsQueueObservationProperty<TWorkerProperties>::value
                 ) &&
                 ... &&
                 true
@@ -671,6 +713,14 @@ namespace ESPressio::Threading {
             Detail::ValidDedicatedWorkerStorage<TWorkerProperties...>::Value,
             "DedicatedWorkerLease contains duplicate TaskRecordCapacity, CallableCapacity or ResultCapacity properties"
         );
+
+        static_assert(
+            (static_cast<std::size_t>(Detail::IsQueueObservationProperty<TWorkerProperties>::value) + ... + 0U) <= 1U,
+            "DedicatedWorkerLease allows at most one queue observation policy"
+        );
+
+        /// Application-selected queue observation policy.
+        using QueueObservation = typename Detail::ResolveQueueObservation<TWorkerProperties...>::Type;
 
         /// Semantic identity Type of this Dedicated Worker task.
         using TaskIdentity = TTaskIdentity;
@@ -808,8 +858,9 @@ namespace ESPressio::Threading {
         /// @tparam TCallableCapacity Callable-storage capacity declaration Type.
         /// @tparam TResultCapacity Result-storage capacity declaration Type.
         /// @tparam TWorkers Declared Worker set Type.
-        template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers>
-        struct IsTaskFacility<TaskExecutionFacility<TPoolIdentity, TRecordCapacity, TCallableCapacity, TResultCapacity, TWorkers>> {
+        /// @tparam TQueueObservation Application-selected compile-time queue observation policy.
+        template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers, class TQueueObservation>
+        struct IsTaskFacility<TaskExecutionFacility<TPoolIdentity, TRecordCapacity, TCallableCapacity, TResultCapacity, TWorkers, TQueueObservation>> {
 
             /// Compile-time result produced by this trait or property specialization.
             static constexpr bool Value = true;
@@ -834,9 +885,10 @@ namespace ESPressio::Threading {
         /// @tparam TCallableCapacity Callable-storage capacity declaration Type.
         /// @tparam TResultCapacity Result-storage capacity declaration Type.
         /// @tparam TWorkers Declared Worker set Type.
-        template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers>
+        /// @tparam TQueueObservation Application-selected compile-time queue observation policy.
+        template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers, class TQueueObservation>
         struct ManagedContextCount<
-            TaskExecutionFacility<TPoolIdentity, TRecordCapacity, TCallableCapacity, TResultCapacity, TWorkers>
+            TaskExecutionFacility<TPoolIdentity, TRecordCapacity, TCallableCapacity, TResultCapacity, TWorkers, TQueueObservation>
         > {
 
             /// Compile-time result produced by this trait or property specialization.
@@ -942,10 +994,12 @@ namespace ESPressio::Threading {
         /// @tparam TRightCallableCapacity Callable-capacity declaration Type of the right Task facility.
         /// @tparam TRightResultCapacity Result-capacity declaration Type of the right Task facility.
         /// @tparam TRightWorkers Worker-set Type of the right Task facility.
-        template<class TLeftPoolIdentity, class TLeftRecordCapacity, class TLeftCallableCapacity, class TLeftResultCapacity, class TLeftWorkers, class TRightPoolIdentity, class TRightRecordCapacity, class TRightCallableCapacity, class TRightResultCapacity, class TRightWorkers>
+        /// @tparam TLeftQueueObservation Observation policy of the left facility.
+        /// @tparam TRightQueueObservation Observation policy of the right facility.
+        template<class TLeftPoolIdentity, class TLeftRecordCapacity, class TLeftCallableCapacity, class TLeftResultCapacity, class TLeftWorkers, class TLeftQueueObservation, class TRightPoolIdentity, class TRightRecordCapacity, class TRightCallableCapacity, class TRightResultCapacity, class TRightWorkers, class TRightQueueObservation>
         struct ResourceIdentityConflict<
-            TaskExecutionFacility<TLeftPoolIdentity, TLeftRecordCapacity, TLeftCallableCapacity, TLeftResultCapacity, TLeftWorkers>,
-            TaskExecutionFacility<TRightPoolIdentity, TRightRecordCapacity, TRightCallableCapacity, TRightResultCapacity, TRightWorkers>
+            TaskExecutionFacility<TLeftPoolIdentity, TLeftRecordCapacity, TLeftCallableCapacity, TLeftResultCapacity, TLeftWorkers, TLeftQueueObservation>,
+            TaskExecutionFacility<TRightPoolIdentity, TRightRecordCapacity, TRightCallableCapacity, TRightResultCapacity, TRightWorkers, TRightQueueObservation>
         > {
 
             /// Compile-time result produced by this trait or property specialization.
@@ -1166,10 +1220,11 @@ namespace ESPressio::Threading {
         /// @tparam TCallableCapacity Callable-storage capacity declaration Type.
         /// @tparam TResultCapacity Result-storage capacity declaration Type.
         /// @tparam TWorkers Declared Worker set Type.
-        template<class TIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers>
+        /// @tparam TQueueObservation Application-selected compile-time queue observation policy.
+        template<class TIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers, class TQueueObservation>
         struct MatchesTaskPoolIdentity<
             TIdentity,
-            TaskExecutionFacility<TIdentity, TRecordCapacity, TCallableCapacity, TResultCapacity, TWorkers>
+            TaskExecutionFacility<TIdentity, TRecordCapacity, TCallableCapacity, TResultCapacity, TWorkers, TQueueObservation>
         > {
 
             /// Compile-time result produced by this trait or property specialization.
@@ -1573,9 +1628,10 @@ namespace ESPressio::Threading {
         /// @tparam TResultCapacity Result-storage capacity declaration Type.
         /// @tparam TWorkers Declared Worker set Type.
         /// @tparam TMinimum Compile-time minimum value required by the constraint.
-        template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers, std::size_t TMinimum>
+        /// @tparam TQueueObservation Application-selected compile-time queue observation policy.
+        template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers, class TQueueObservation, std::size_t TMinimum>
         struct ResourceConstraintSatisfied<
-            TaskExecutionFacility<TPoolIdentity, TRecordCapacity, TCallableCapacity, TResultCapacity, TWorkers>,
+            TaskExecutionFacility<TPoolIdentity, TRecordCapacity, TCallableCapacity, TResultCapacity, TWorkers, TQueueObservation>,
             MinimumWorkerConcurrency<TMinimum>
         > {
 
@@ -1592,9 +1648,10 @@ namespace ESPressio::Threading {
         /// @tparam TResultCapacity Result-storage capacity declaration Type.
         /// @tparam TWorkers Declared Worker set Type.
         /// @tparam TConstraint Constraint Type being evaluated.
-        template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers, class TConstraint>
+        /// @tparam TQueueObservation Application-selected compile-time queue observation policy.
+        template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class TWorkers, class TQueueObservation, class TConstraint>
         struct ResourceConstraintSatisfied<
-            TaskExecutionFacility<TPoolIdentity, TRecordCapacity, TCallableCapacity, TResultCapacity, TWorkers>,
+            TaskExecutionFacility<TPoolIdentity, TRecordCapacity, TCallableCapacity, TResultCapacity, TWorkers, TQueueObservation>,
             TConstraint
         > {
 

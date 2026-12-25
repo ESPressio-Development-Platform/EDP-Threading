@@ -942,6 +942,55 @@ namespace Test {
         4U
     >;
 
+    /// Test policy retains the full Trace identity and an acceptance coordinate by value.
+    struct QueueProbe final {
+        static constexpr bool Enabled = true;
+        struct Metadata final {
+            std::uint64_t Origin;
+            std::uint64_t Admission;
+            std::uint64_t Queue;
+            std::uint64_t AcceptedAt;
+        };
+
+        inline static std::uint64_t Attempts = 0;
+        inline static std::uint64_t Accepted = 0;
+        inline static std::uint64_t Rejected = 0;
+        inline static std::uint64_t Abandoned = 0;
+        inline static std::uint64_t Dispatches = 0;
+        inline static std::uint64_t Ended = 0;
+        inline static std::uint64_t Cancelled = 0;
+
+        static std::uint64_t BeginAdmission() noexcept { return ++Attempts; }
+        static Metadata AcceptAdmission(std::uint64_t attempt) noexcept {
+            ++Accepted;
+            return {17U, attempt, 21U, attempt + 100U};
+        }
+        static void RejectAdmission(std::uint64_t, ESPressio::Threading::TaskQueueRejection reason) noexcept {
+            assert(reason == ESPressio::Threading::TaskQueueRejection::Capacity);
+            ++Rejected;
+        }
+        static void Abandon(const Metadata& metadata) noexcept {
+            assert(metadata.Origin == 17U && metadata.Queue == 21U);
+            ++Abandoned;
+        }
+        static std::uint64_t BeginDispatch(const Metadata& metadata) noexcept {
+            assert(metadata.Origin == 17U && metadata.Queue == 21U);
+            assert(metadata.AcceptedAt == metadata.Admission + 100U);
+            ++Dispatches;
+            return metadata.Admission;
+        }
+        static void EndDispatch(std::uint64_t dispatch, ESPressio::Threading::TaskQueueInvocationEnd outcome) noexcept {
+            assert(dispatch != 0U);
+            ++Ended;
+            if (outcome == ESPressio::Threading::TaskQueueInvocationEnd::Cancelled) { ++Cancelled; }
+        }
+    };
+
+
+    using ObservedCore = ESPressio::Threading::Detail::TaskFacilityCore<1U, 32U, 16U, 4U, QueueProbe>;
+    using DefaultCore = ESPressio::Threading::Detail::TaskFacilityCore<1U, 32U, 16U, 4U>;
+    static_assert(sizeof(ObservedCore::Record) >= sizeof(DefaultCore::Record) + sizeof(QueueProbe::Metadata));
+
     using TestFacilityCore = ESPressio::Threading::Detail::TaskFacilityCore<
         3U,
         32U,
@@ -2186,6 +2235,46 @@ int main() {
     HostValidationStage(
         "task facility core semantics"
     );
+
+    {
+        using namespace ESPressio::Threading;
+        using namespace ESPressio::Threading::Detail;
+        Test::ObservedCore observed;
+        const auto first = observed.Admit(Test::ReturningCallable{}).Binding().value();
+        assert(Test::QueueProbe::Accepted == 1U);
+        assert(!observed.Admit(Test::ReturningCallable{}).IsAdmitted());
+        assert(Test::QueueProbe::Rejected == 1U);
+        assert(observed.ClaimNextForWorker(0U).IsClaimed());
+        assert(Test::QueueProbe::Dispatches == 0U);
+        const auto outcome = observed.Invoke(first.RecordIndex, nonCancelledContext);
+        assert(Test::QueueProbe::Dispatches == 1U && Test::QueueProbe::Ended == 1U);
+        observed.PublishInvocationOutcome(first.RecordIndex, first.Phase, outcome);
+        observed.ReleaseOwner(first.RecordIndex, first.Phase);
+        assert(observed.Reclaim(first.RecordIndex, first.Phase) == TaskReclaimResult::Reclaimed);
+
+        const auto second = observed.Admit(Test::ReturningCallable{}).Binding().value();
+        assert(second.RecordIndex == first.RecordIndex && second.Phase != first.Phase);
+        assert(observed.Cancel(second.RecordIndex, second.Phase).IsTerminalPublished());
+        assert(Test::QueueProbe::Abandoned == 1U);
+        observed.ReleaseOwner(second.RecordIndex, second.Phase);
+        assert(observed.Reclaim(second.RecordIndex, second.Phase) == TaskReclaimResult::Reclaimed);
+
+        const auto third = observed.Admit(Test::ReturningCallable{}).Binding().value();
+        assert(observed.ReleaseOwner(third.RecordIndex, third.Phase) == TaskReleaseEffect::TerminalPublished);
+        assert(Test::QueueProbe::Abandoned == 2U);
+        assert(observed.Reclaim(third.RecordIndex, third.Phase) == TaskReclaimResult::Reclaimed);
+        assert(!observed.ClaimNextForWorker(0U).IsClaimed());
+
+        const auto fourth = observed.Admit(Test::CancellationAwareCallable{}).Binding().value();
+        assert(observed.ClaimNextForWorker(0U).IsClaimed());
+        assert(observed.Invoke(fourth.RecordIndex, cancelledContext) == TaskInvocationOutcome::Cancelled);
+        observed.PublishInvocationOutcome(fourth.RecordIndex, fourth.Phase, TaskInvocationOutcome::Cancelled);
+        observed.ReleaseOwner(fourth.RecordIndex, fourth.Phase);
+        assert(observed.Reclaim(fourth.RecordIndex, fourth.Phase) == TaskReclaimResult::Reclaimed);
+        assert(Test::QueueProbe::Attempts == 5U && Test::QueueProbe::Accepted == 4U);
+        assert(Test::QueueProbe::Dispatches == 2U && Test::QueueProbe::Ended == 2U);
+        assert(Test::QueueProbe::Cancelled == 1U && Test::QueueProbe::Abandoned == 2U);
+    }
 
     Test::TestFacilityCore facility;
 

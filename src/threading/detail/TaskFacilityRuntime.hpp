@@ -54,7 +54,8 @@ namespace ESPressio::Threading::Detail {
     /// @tparam TWorkerCount Compile-time template parameter `TWorkerCount` used by this declaration.
     /// @tparam TFirstWorkerContextIndex Compile-time template parameter `TFirstWorkerContextIndex` used by this declaration.
     /// @tparam TExecutionContextCapacity Total managed execution-context capacity of the topology.
-    template<std::size_t TRecordCapacity, std::size_t TCallableCapacity, std::size_t TResultCapacity, std::size_t TWorkerCount, std::size_t TFirstWorkerContextIndex, std::size_t TExecutionContextCapacity, class TMutexProvider, class TManagedContextRouter>
+    /// @tparam TQueueObservation Application-selected compile-time queue observation policy.
+    template<std::size_t TRecordCapacity, std::size_t TCallableCapacity, std::size_t TResultCapacity, std::size_t TWorkerCount, std::size_t TFirstWorkerContextIndex, std::size_t TExecutionContextCapacity, class TMutexProvider, class TManagedContextRouter, class TQueueObservation = NoTaskQueueObservation>
     class TaskFacilityRuntime final {
 
         static_assert(
@@ -71,7 +72,8 @@ namespace ESPressio::Threading::Detail {
                 TRecordCapacity,
                 TCallableCapacity,
                 TResultCapacity,
-                TExecutionContextCapacity
+                TExecutionContextCapacity,
+                TQueueObservation
             >;
 
             /// Compact record index selected by the deterministic core.
@@ -1050,6 +1052,7 @@ namespace ESPressio::Threading::Detail {
                 /// Typed dispatch result returned for the callable being dispatched.
                 using DispatchResult = DispatchResultFor<TCallable>;
 
+                typename Core::QueueAdmission observation;
                 const auto contextIndex = _router->CurrentContextIndex();
                 const auto budget = policy == TaskDispatchPolicy::QueueWithTimeout
                     ? MonotonicWaitBudget::For(timeout)
@@ -1057,6 +1060,7 @@ namespace ESPressio::Threading::Detail {
 
                 for (;;) {
                     if (AcquireLock() != TaskFacilityLockResult::Acquired) {
+                        if constexpr (TQueueObservation::Enabled) { observation.Reject(TaskQueueRejection::Interrupted); }
                         return DispatchResult(TaskDispatchStatus::Interrupted);
                     }
 
@@ -1064,10 +1068,12 @@ namespace ESPressio::Threading::Detail {
                         ReleaseLock();
 
                         if (policy == TaskDispatchPolicy::AbandonImmediately) {
+                            if constexpr (TQueueObservation::Enabled) { observation.Reject(TaskQueueRejection::Capacity); }
                             return DispatchResult(TaskDispatchStatus::Unavailable);
                         }
 
                         if (!contextIndex.has_value()) {
+                            if constexpr (TQueueObservation::Enabled) { observation.Reject(TaskQueueRejection::Interrupted); }
                             return DispatchResult(TaskDispatchStatus::Interrupted);
                         }
 
@@ -1077,6 +1083,15 @@ namespace ESPressio::Threading::Detail {
                         );
 
                         if (capacity != TaskDispatchStatus::Succeeded) {
+                            if constexpr (TQueueObservation::Enabled) {
+                                observation.Reject(
+                                    capacity == TaskDispatchStatus::TimedOut
+                                        ? TaskQueueRejection::Capacity
+                                        : capacity == TaskDispatchStatus::ShuttingDown
+                                            ? TaskQueueRejection::Policy
+                                            : TaskQueueRejection::Interrupted
+                                );
+                            }
                             return DispatchResult(capacity);
                         }
 
@@ -1088,10 +1103,14 @@ namespace ESPressio::Threading::Detail {
                         (!_workerScheduler.IsAnyAvailable() || _core.QueuedTasks() != 0U)
                     ) {
                         ReleaseLock();
+                        if constexpr (TQueueObservation::Enabled) { observation.Reject(TaskQueueRejection::Policy); }
                         return DispatchResult(TaskDispatchStatus::Unavailable);
                     }
 
-                    auto admission = _core.Admit(std::forward<TCallable>(callable));
+                    auto admission = _core.Admit(
+                        std::forward<TCallable>(callable),
+                        observation
+                    );
 
                     if (!admission.IsAdmitted()) {
                         ReleaseLock();
@@ -1119,6 +1138,7 @@ namespace ESPressio::Threading::Detail {
                         static_cast<void>(
                             ReleaseLock()
                         );
+
                         return DispatchResult(TaskDispatchStatus::Interrupted);
                     }
 
@@ -1128,6 +1148,7 @@ namespace ESPressio::Threading::Detail {
                             binding.Phase
                         );
                         ReleaseLock();
+
                         return DispatchResult(TaskDispatchStatus::Unavailable);
                     }
 
@@ -1148,6 +1169,7 @@ namespace ESPressio::Threading::Detail {
                             binding.Phase
                         );
                         ReleaseLock();
+
                         return DispatchResult(TaskDispatchStatus::Interrupted);
                     }
 
@@ -1182,14 +1204,17 @@ namespace ESPressio::Threading::Detail {
             AdmissionResult Admit(
                 TCallable&& callable
             ) noexcept {
+                typename Core::QueueAdmission observation;
                 if (AcquireLock() != TaskFacilityLockResult::Acquired) {
+                    if constexpr (TQueueObservation::Enabled) { observation.Reject(TaskQueueRejection::Interrupted); }
                     return AdmissionResult::CapacityUnavailable();
                 }
 
                 auto result = _core.Admit(
                     std::forward<TCallable>(
                         callable
-                    )
+                    ),
+                    observation
                 );
 
                 if (result.IsAdmitted()) {
@@ -1199,6 +1224,9 @@ namespace ESPressio::Threading::Detail {
                 }
 
                 ReleaseLock();
+                if constexpr (TQueueObservation::Enabled) {
+                    if (!result.IsAdmitted()) { observation.Reject(TaskQueueRejection::Capacity); }
+                }
                 return result;
             }
 

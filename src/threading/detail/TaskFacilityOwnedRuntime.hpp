@@ -35,14 +35,16 @@ namespace ESPressio::Threading::Detail {
     /// @tparam TFirstContextIndex First dense topology execution-context index assigned to the resource.
     /// @tparam TExecutionContextCapacity Total managed execution-context capacity of the topology.
     /// @tparam TWorkers Worker declaration Types owned by this Task facility.
-    template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class... TWorkers, class TManagedContextRouter, class TExecutionContextProvider, class TMutexProvider, std::size_t TFirstContextIndex, std::size_t TExecutionContextCapacity>
+    /// @tparam TQueueObservation Application-selected compile-time queue observation policy.
+    template<class TPoolIdentity, class TRecordCapacity, class TCallableCapacity, class TResultCapacity, class... TWorkers, class TQueueObservation, class TManagedContextRouter, class TExecutionContextProvider, class TMutexProvider, std::size_t TFirstContextIndex, std::size_t TExecutionContextCapacity>
     class TaskFacilityOwnedRuntime<
         TaskExecutionFacility<
             TPoolIdentity,
             TRecordCapacity,
             TCallableCapacity,
             TResultCapacity,
-            Workers<TWorkers...>
+            Workers<TWorkers...>,
+            TQueueObservation
         >,
         TManagedContextRouter,
         TExecutionContextProvider,
@@ -62,7 +64,8 @@ namespace ESPressio::Threading::Detail {
                 TFirstContextIndex,
                 TExecutionContextCapacity,
                 TMutexProvider,
-                TManagedContextRouter
+                TManagedContextRouter,
+                TQueueObservation
             >;
 
             /// Defines the compile-time contract for `WorkerDeclaration`.
