@@ -470,3 +470,6 @@ tests/resource-measurements/.measurement-logs/
 /tests/context-binding-hil/sdkconfig.*
 
 /tests/context-binding-migration/sdkconfig.*
+
+# Local host qualification executable
+/tests/.threading-foundation-tests
